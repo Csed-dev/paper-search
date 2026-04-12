@@ -141,6 +141,52 @@ def _resolve_paper_id(paper_id: str) -> str:
     return paper_id
 
 
+async def lookup_paper(
+    *,
+    paper_id: str,
+    email: str | None = None,
+    s2_api_key: str | None = None,
+) -> Paper | None:
+    resolved = _resolve_paper_id(paper_id)
+    doi = resolved[4:] if resolved.startswith("DOI:") else None
+
+    openalex = OpenAlexClient(email=email)
+    s2 = SemanticScholarClient(api_key=s2_api_key)
+
+    try:
+        tasks = [s2.get_paper(resolved)]
+        if doi:
+            tasks.insert(0, openalex.get_work(doi))
+
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        if doi:
+            oa_result, s2_result = results
+        else:
+            oa_result = None
+            s2_result = results[0]
+
+        oa_paper = oa_result if isinstance(oa_result, Paper) else None
+        s2_paper = s2_result if isinstance(s2_result, Paper) else None
+
+        if oa_paper and s2_paper:
+            paper = _merge_paper(oa_paper, s2_paper)
+        elif oa_paper:
+            paper = oa_paper
+        elif s2_paper:
+            paper = s2_paper
+        else:
+            return None
+
+        if email and paper.doi:
+            papers = await _enrich_with_unpaywall([paper], email)
+            paper = papers[0]
+
+        return paper
+    finally:
+        await asyncio.gather(openalex.close(), s2.close())
+
+
 async def recommend_papers(
     *,
     paper_id: str,

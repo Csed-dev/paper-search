@@ -8,7 +8,7 @@ from pathlib import Path
 
 from paper_search.config import load_config
 from paper_search.formatter import format_bibtex, format_json, format_markdown, format_terminal, format_repos_terminal
-from paper_search.search import search_papers, recommend_papers
+from paper_search.search import search_papers, recommend_papers, lookup_paper
 
 
 def _validate_year(value: str) -> str:
@@ -51,14 +51,17 @@ def build_parser() -> argparse.ArgumentParser:
     repos.add_argument("--json", action="store_true", dest="json_output", help="Output JSON format")
     repos.add_argument("-o", "--output", help="Write output to file")
 
+    lookup = subparsers.add_parser("lookup", aliases=["l"], help="Look up a single paper by DOI or arXiv ID")
+    lookup.add_argument("paper_id", help="DOI, arXiv ID, or Semantic Scholar ID")
+
     open_cmd = subparsers.add_parser("open", help="Open a paper's PDF in the browser")
     open_cmd.add_argument("paper_id", help="DOI, arXiv ID, or Semantic Scholar ID")
 
-    for sub in [search, recommend, open_cmd]:
+    for sub in [search, recommend, lookup, open_cmd]:
         sub.add_argument("--email", help="Email for polite API access (env: PAPER_SEARCH_EMAIL)")
         sub.add_argument("--s2-key", help="Semantic Scholar API key (env: PAPER_SEARCH_S2_KEY)")
 
-    for sub in [search, recommend]:
+    for sub in [search, recommend, lookup]:
         sub.add_argument("--save", action="store_true", help="Save results to .claude/papers.md in current directory")
         sub.add_argument("--bibtex", action="store_true", help="Output BibTeX format")
         sub.add_argument("--json", action="store_true", dest="json_output", help="Output JSON format")
@@ -83,7 +86,18 @@ def main() -> None:
         _handle_open(args.paper_id, email=email, s2_api_key=s2_key)
         return
 
-    if args.command in ("papers", "p"):
+    if args.command in ("lookup", "l"):
+        paper = asyncio.run(lookup_paper(
+            paper_id=args.paper_id,
+            email=email,
+            s2_api_key=s2_key,
+        ))
+        if not paper:
+            print(f"Paper not found: {args.paper_id}", file=sys.stderr)
+            sys.exit(1)
+        papers = [paper]
+        label = args.paper_id
+    elif args.command in ("papers", "p"):
         papers = asyncio.run(search_papers(
             query=args.query,
             limit=args.limit,
@@ -93,7 +107,7 @@ def main() -> None:
             s2_api_key=s2_key,
         ))
         label = args.query
-    else:
+    elif args.command in ("recommend", "r"):
         papers = asyncio.run(recommend_papers(
             paper_id=args.paper_id,
             limit=args.limit,
@@ -101,6 +115,9 @@ def main() -> None:
             s2_api_key=s2_key,
         ))
         label = f"similar to {args.paper_id}"
+    else:
+        parser.print_help()
+        sys.exit(1)
 
     if not papers:
         print("No papers found.")

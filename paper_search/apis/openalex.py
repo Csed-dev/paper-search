@@ -134,6 +134,16 @@ class OpenAlexClient:
             return papers[:per_page]
         return papers[:per_page]
 
+    async def get_work(self, doi: str) -> Paper | None:
+        response = await self._client.get(
+            f"/works/https://doi.org/{doi}",
+            params={"select": WORK_FIELDS},
+        )
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return _parse_work(response.json())
+
     async def search_topics(self, query: str, *, per_page: int = 5) -> list[dict]:
         response = await self._client.get("/topics", params={
             "search": query,
